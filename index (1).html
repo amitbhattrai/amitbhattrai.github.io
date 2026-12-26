@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bhattrai.com — Puzzles</title>
+<style>
+  :root { --bg:#1c1b1f; --panel:#262529; --accent:#f2a341; --text:#f4f2ee; --dim:#9a968f; --border:#38353c; --good:#6fbf73; --bad:#e06c5b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; display:flex; justify-content:center; padding:32px 16px; }
+  main { width:100%; max-width:560px; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px; }
+  #rating { font-size:56px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  #delta { font-size:22px; margin-left:8px; }
+  .dim, footer, footer a { color:var(--dim); font-size:13px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:22px; }
+  #bar { height:8px; background:var(--border); border-radius:4px; overflow:hidden; margin:10px 0 18px; }
+  #fill { height:100%; width:100%; background:var(--accent); }
+  #question { font-size:21px; line-height:1.4; margin:0 0 18px; }
+  button { font:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); padding:14px 16px; }
+  button:hover:enabled { border-color:var(--accent); }
+  button:disabled { cursor:default; }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #options { display:grid; gap:10px; }
+  #options button { text-align:left; }
+  #options button.right { border-color:var(--good); background:#23382a; }
+  #options button.wrong { border-color:var(--bad); background:#3d2624; }
+  #message { min-height:22px; margin:16px 0 12px; }
+  #next { width:100%; background:var(--accent); color:var(--bg); font-weight:700; }
+  footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px; }
+  footer button { padding:0; border:0; background:none; color:var(--dim); font-size:13px; text-decoration:underline; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><div class="dim">Your rating</div><span id="rating"></span><span id="delta"></span></div>
+    <div class="dim" id="stats"></div>
+  </header>
+  <section class="panel">
+    <div class="dim" id="meta">Answer fast and correctly to climb.</div>
+    <div id="bar"><div id="fill"></div></div>
+    <p id="question">Ready? The clock starts when the question appears.</p>
+    <div id="options"></div>
+    <p id="message" role="status"></p>
+    <button id="next">Start</button>
+  </section>
+  <footer>
+    <span><a href="/calculator/">Calculator</a> &nbsp; <a href="/loan-calculator/">Loan calculator</a></span>
+    <button id="reset">Reset progress</button>
+  </footer>
+</main>
+
+<script src="questions.js"></script>
+<script>
+const KEY = "puzzle-state-v1";
+const $ = id => document.getElementById(id);
+const fresh = () => ({ rating: 1200, played: 0, solved: 0, streak: 0, seen: [], current: null });
+
+let state = fresh();
+try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+let timer = null, question = null;
+
+function showStats() {
+  $("rating").textContent = Math.round(state.rating) + (state.played < 10 ? "?" : "");
+  $("stats").textContent = `Solved ${state.solved}/${state.played}, streak ${state.streak}`;
+}
+
+// Unseen question closest to your rating, with a little randomness.
+function pick() {
+  let pool = QUESTIONS.filter(q => !state.seen.includes(q.id));
+  if (!pool.length) pool = QUESTIONS.filter(q => !question || q.id !== question.id);
+  if (!pool.length) pool = QUESTIONS;
+  return pool
+    .map(q => ({ q, score: Math.abs(q.r - state.rating) + Math.random() * 150 }))
+    .sort((a, b) => a.score - b.score)[0].q;
+}
+
+function start() {
+  // A saved "current" question keeps its deadline, so reloading can't reset the clock.
+  question = state.current && QUESTIONS.find(q => q.id === state.current.id);
+  if (!question) {
+    question = pick();
+    state.current = { id: question.id, deadline: Date.now() + question.t * 1000 };
+    save();
+  }
+  const rated = !state.seen.includes(question.id);
+  $("delta").textContent = "";
+  $("message").textContent = "";
+  $("next").hidden = true;
+  $("question").textContent = question.q;
+  $("options").replaceChildren();
+
+  const shuffled = question.o.map((text, i) => ({ text, correct: i === 0, k: Math.random() }))
+    .sort((a, b) => a.k - b.k);
+  shuffled.forEach((opt, i) => {
+    const b = document.createElement("button");
+    b.textContent = `${i + 1}.  ${opt.text}`;
+    b.dataset.correct = opt.correct;
+    b.onclick = () => finish(b);
+    $("options").append(b);
+  });
+
+  const tick = () => {
+    const left = Math.max(0, state.current.deadline - Date.now()) / 1000;
+    $("fill").style.width = (left / question.t * 100) + "%";
+    $("meta").textContent = `${rated ? "Rated" : "Practice (already seen)"}, ${Math.ceil(left)}s left`;
+    if (left <= 0) finish(null);
+  };
+  timer = setInterval(tick, 100);
+  tick();
+}
+
+function finish(chosen) {
+  if (!timer) return;
+  clearInterval(timer);
+  timer = null;
+
+  const left = Math.max(0, state.current.deadline - Date.now()) / 1000;
+  const correct = !!chosen && chosen.dataset.correct === "true" && left > 0;
+  const rated = !state.seen.includes(question.id);
+  let change = 0;
+
+  if (rated) {
+    // Elo: chance you were expected to solve it
+    const expected = 1 / (1 + Math.pow(10, (question.r - state.rating) / 400));
+    // Bigger swings while your rating is new
+    const k = Math.max(24, 64 - 2 * state.played);
+    const speed = Math.min(1, left / question.t);
+    change = correct
+      ? Math.max(1, Math.round(k * (1 - expected) * (0.6 + 0.8 * speed)))  // faster = up to 1.4x
+      : -Math.max(1, Math.round(k * expected));
+    state.rating = Math.max(100, state.rating + change);
+    state.played++;
+    if (correct) { state.solved++; state.streak++; } else state.streak = 0;
+    state.seen.push(question.id);
+  }
+  state.current = null;
+  save();
+
+  for (const b of $("options").children) {
+    b.disabled = true;
+    if (b.dataset.correct === "true") b.classList.add("right");
+    else if (b === chosen) b.classList.add("wrong");
+  }
+  showStats();
+  if (rated) {
+    $("delta").textContent = (change > 0 ? "+" : "") + change;
+    $("delta").style.color = change > 0 ? "var(--good)" : "var(--bad)";
+  }
+  $("meta").textContent = `Question rating ${question.r}`;
+  $("message").textContent = correct ? "Correct." : left <= 0 ? "Time’s up." : "Not quite.";
+  $("next").textContent = "Next question";
+  $("next").hidden = false;
+  $("next").focus();
+}
+
+$("next").onclick = start;
+$("reset").onclick = () => {
+  if (!confirm("Reset your rating and history?")) return;
+  clearInterval(timer);
+  state = fresh();
+  save();
+  location.reload();
+};
+document.addEventListener("keydown", e => {
+  if (timer) $("options").children[Number(e.key) - 1]?.click();
+});
+
+showStats();
+if (state.current) start();
+</script>
+</body>
+</html>
