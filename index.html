@@ -1,176 +1,238 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Bhattrai.com — Puzzles</title>
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bhattrai Puzzles</title>
+<meta name="claude:search" content="Finance quiz puzzles with a rated timed mode, a three-minute fast fingers sprint and a friend challenge. Dark page with amber countdown clock.">
 <style>
-  :root { --bg:#1c1b1f; --panel:#262529; --accent:#f2a341; --text:#f4f2ee; --dim:#9a968f; --border:#38353c; --good:#6fbf73; --bad:#e06c5b; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; display:flex; justify-content:center; padding:32px 16px; }
-  main { width:100%; max-width:560px; }
-  header { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px; }
-  #rating { font-size:56px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
-  #delta { font-size:22px; margin-left:8px; }
-  .dim, footer, footer a { color:var(--dim); font-size:13px; }
-  .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:22px; }
-  #bar { height:8px; background:var(--border); border-radius:4px; overflow:hidden; margin:10px 0 18px; }
-  #fill { height:100%; width:100%; background:var(--accent); }
-  #question { font-size:21px; line-height:1.4; margin:0 0 18px; }
-  button { font:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); padding:14px 16px; }
-  button:hover:enabled { border-color:var(--accent); }
-  button:disabled { cursor:default; }
-  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  #options { display:grid; gap:10px; }
-  #options button { text-align:left; }
-  #options button.right { border-color:var(--good); background:#23382a; }
-  #options button.wrong { border-color:var(--bad); background:#3d2624; }
-  #message { min-height:22px; margin:16px 0 12px; }
-  #next { width:100%; background:var(--accent); color:var(--bg); font-weight:700; }
-  footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px; }
-  footer button { padding:0; border:0; background:none; color:var(--dim); font-size:13px; text-decoration:underline; }
-</style>
-</head>
-<body>
-<main>
-  <header>
-    <div><div class="dim">Your rating</div><span id="rating"></span><span id="delta"></span></div>
-    <div class="dim" id="stats"></div>
-  </header>
-  <section class="panel">
-    <div class="dim" id="meta">Answer fast and correctly to climb.</div>
-    <div id="bar"><div id="fill"></div></div>
-    <p id="question">Ready? The clock starts when the question appears.</p>
-    <div id="options"></div>
-    <p id="message" role="status"></p>
-    <button id="next">Start</button>
-  </section>
-  <footer>
-    <span><a href="/calculator/">Calculator</a> &nbsp; <a href="/loan-calculator/">Loan calculator</a></span>
-    <button id="reset">Reset progress</button>
-  </footer>
-</main>
-
-<script src="questions.js"></script>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}body{margin:0 auto;max-width:600px;padding:24px 16px;background:#1c1b1f;color:#f4f2ee;font:16px/1.5 system-ui,sans-serif}
+button,input{font:inherit;color:#f4f2ee;background:#1c1b1f;border:1px solid #38353c;border-radius:8px;padding:12px 14px;width:100%;margin-top:10px}
+button{cursor:pointer;text-align:left}button:hover:enabled{border-color:#f2a341}:focus-visible{outline:2px solid #f2a341}
+.main{background:#f2a341;color:#1c1b1f;font-weight:700;text-align:center}.right{background:#23382a;border-color:#6fbf73}.wrong{background:#3d2624;border-color:#e06c5b}
+#clock{font-size:64px;font-weight:700;color:#f2a341;font-variant-numeric:tabular-nums;line-height:1.1}.dim{color:#9a968f}#view{background:#262529;border-radius:14px;padding:20px}
+</style></head><body><p id="who" class="dim"></p><div id="view"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
-const KEY = "puzzle-state-v1";
-const $ = id => document.getElementById(id);
-const fresh = () => ({ rating: 1200, played: 0, solved: 0, streak: 0, seen: [], current: null });
-
-let state = fresh();
-try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
-
-let timer = null, question = null;
-
-function showStats() {
-  $("rating").textContent = Math.round(state.rating) + (state.played < 10 ? "?" : "");
-  $("stats").textContent = `Solved ${state.solved}/${state.played}, streak ${state.streak}`;
-}
-
-// Unseen question closest to your rating, with a little randomness.
-function pick() {
-  let pool = QUESTIONS.filter(q => !state.seen.includes(q.id));
-  if (!pool.length) pool = QUESTIONS.filter(q => !question || q.id !== question.id);
-  if (!pool.length) pool = QUESTIONS;
-  return pool
-    .map(q => ({ q, score: Math.abs(q.r - state.rating) + Math.random() * 150 }))
-    .sort((a, b) => a.score - b.score)[0].q;
-}
-
-function start() {
-  // A saved "current" question keeps its deadline, so reloading can't reset the clock.
-  question = state.current && QUESTIONS.find(q => q.id === state.current.id);
-  if (!question) {
-    question = pick();
-    state.current = { id: question.id, deadline: Date.now() + question.t * 1000 };
-    save();
-  }
-  const rated = !state.seen.includes(question.id);
-  $("delta").textContent = "";
-  $("message").textContent = "";
-  $("next").hidden = true;
-  $("question").textContent = question.q;
-  $("options").replaceChildren();
-
-  const shuffled = question.o.map((text, i) => ({ text, correct: i === 0, k: Math.random() }))
-    .sort((a, b) => a.k - b.k);
-  shuffled.forEach((opt, i) => {
-    const b = document.createElement("button");
-    b.textContent = `${i + 1}.  ${opt.text}`;
-    b.dataset.correct = opt.correct;
-    b.onclick = () => finish(b);
-    $("options").append(b);
-  });
-
-  const tick = () => {
-    const left = Math.max(0, state.current.deadline - Date.now()) / 1000;
-    $("fill").style.width = (left / question.t * 100) + "%";
-    $("meta").textContent = `${rated ? "Rated" : "Practice (already seen)"}, ${Math.ceil(left)}s left`;
-    if (left <= 0) finish(null);
-  };
-  timer = setInterval(tick, 100);
-  tick();
-}
-
-function finish(chosen) {
-  if (!timer) return;
-  clearInterval(timer);
-  timer = null;
-
-  const left = Math.max(0, state.current.deadline - Date.now()) / 1000;
-  const correct = !!chosen && chosen.dataset.correct === "true" && left > 0;
-  const rated = !state.seen.includes(question.id);
-  let change = 0;
-
-  if (rated) {
-    // Elo: chance you were expected to solve it
-    const expected = 1 / (1 + Math.pow(10, (question.r - state.rating) / 400));
-    // Bigger swings while your rating is new
-    const k = Math.max(24, 64 - 2 * state.played);
-    const speed = Math.min(1, left / question.t);
-    change = correct
-      ? Math.max(1, Math.round(k * (1 - expected) * (0.6 + 0.8 * speed)))  // faster = up to 1.4x
-      : -Math.max(1, Math.round(k * expected));
-    state.rating = Math.max(100, state.rating + change);
-    state.played++;
-    if (correct) { state.solved++; state.streak++; } else state.streak = 0;
-    state.seen.push(question.id);
-  }
-  state.current = null;
-  save();
-
-  for (const b of $("options").children) {
-    b.disabled = true;
-    if (b.dataset.correct === "true") b.classList.add("right");
-    else if (b === chosen) b.classList.add("wrong");
-  }
-  showStats();
-  if (rated) {
-    $("delta").textContent = (change > 0 ? "+" : "") + change;
-    $("delta").style.color = change > 0 ? "var(--good)" : "var(--bad)";
-  }
-  $("meta").textContent = `Question rating ${question.r}`;
-  $("message").textContent = correct ? "Correct." : left <= 0 ? "Time’s up." : "Not quite.";
-  $("next").textContent = "Next question";
-  $("next").hidden = false;
-  $("next").focus();
-}
-
-$("next").onclick = start;
-$("reset").onclick = () => {
-  if (!confirm("Reset your rating and history?")) return;
-  clearInterval(timer);
-  state = fresh();
-  save();
-  location.reload();
-};
-document.addEventListener("keydown", e => {
-  if (timer) $("options").children[Number(e.key) - 1]?.click();
+// Each line: question | CORRECT answer | wrong | wrong | wrong
+// Ordered easiest to hardest. Add new lines at the END so saved progress stays matched.
+const BANK = `
+What does a budget track?|Income and spending|Only debts|Share prices|Tax laws
+Money you owe is called a…|Liability|Asset|Equity|Revenue
+Something you own that has value is an…|Asset|Expense|Liability|Overdraft
+What is a general rise in prices called?|Inflation|Deflation|Depreciation|Dilution
+Interest charged on principal only is…|Simple interest|Compound interest|Real interest|Accrued tax
+A share of a company represents…|Part ownership|A loan to it|An insurance policy|A tax credit
+A bond is essentially a…|Loan to the issuer|Share of ownership|Savings account|Currency
+Profit equals revenue minus…|Expenses|Assets|Equity|Dividends
+A payment of profit to shareholders is a…|Dividend|Coupon|Premium|Rebate
+Which is usually the most liquid?|Cash|Land|Machinery|A private business
+An emergency fund is mainly for…|Unexpected costs|Buying shares|Holidays|Paying dividends
+Spreading money across investments is…|Diversification|Leverage|Arbitrage|Amortisation
+Generally, higher expected return comes with…|Higher risk|Lower risk|No risk|Guaranteed income
+A market with steadily rising prices is a…|Bull market|Bear market|Flat market|Dark pool
+A market with a prolonged fall in prices is a…|Bear market|Bull market|Primary market|Forward market
+The amount originally borrowed is the…|Principal|Coupon|Yield|Margin
+The first public sale of a company's shares is an…|IPO|ETF|EMI|NAV
+Who usually sets a country's policy interest rate?|Central bank|Stock exchange|Commercial banks|Auditors
+An insurance premium is…|The price of cover|The claim paid|The excess refunded|A dividend
+What does a credit score estimate?|Likelihood of repaying debt|Annual income|Net worth|Tax owed
+Simple interest on 1,000 at 5% for 2 years?|100|50|105|1,050
+Net worth equals assets minus…|Liabilities|Income|Expenses|Taxes
+Which statement shows assets and liabilities at a date?|Balance sheet|Income statement|Cash flow statement|Audit letter
+Which statement shows profit over a period?|Income statement|Balance sheet|Share register|Trial deed
+Shareholders' equity equals assets minus…|Liabilities|Revenue|Cash|Profit
+The fixed interest paid by a bond is its…|Coupon|Dividend|Spread|Strike
+Depreciation spreads the cost of a…|Tangible long-term asset|Salary bill|Share issue|Tax refund
+An ETF is a fund that…|Trades on an exchange|Never changes price|Only holds cash|Is a bank loan
+An index fund aims to…|Track a market index|Beat every market|Avoid all shares|Guarantee returns
+NAV of a fund is its value per…|Unit|Year|Investor|Manager
+Market capitalisation equals share price times…|Shares outstanding|Annual profit|Total debt|Dividends
+P/E ratio is share price divided by…|Earnings per share|Sales per share|Book value|Dividend per share
+Dividend yield is annual dividend per share divided by…|Share price|Earnings|Book value|Face value
+EPS stands for…|Earnings per share|Equity per sale|Estimated profit share|Exchange price spread
+Working capital is current assets minus…|Current liabilities|Fixed assets|Equity|Long-term debt
+The current ratio is current assets divided by…|Current liabilities|Total equity|Sales|Total assets
+Gross profit is revenue minus…|Cost of goods sold|All expenses|Taxes|Dividends
+At 8% return, the Rule of 72 says money doubles in about…|9 years|8 years|12 years|7 years
+Real return is roughly nominal return minus…|Inflation|Tax rate|Fees|Dividends
+An amortising loan's early payments are mostly, for long terms…|Interest|Principal|Fees|Insurance
+When market interest rates rise, existing bond prices usually…|Fall|Rise|Stay fixed|Double
+A bond trading above face value is at a…|Premium|Discount|Par|Margin
+Buying with borrowed money is called using…|Leverage|Hedging|Indexing|Netting
+A position taken to offset risk is a…|Hedge|Bubble|Float|Rally
+A call option gives the right to…|Buy at the strike price|Sell at the strike price|Receive dividends|Borrow shares
+A put option gives the right to…|Sell at the strike price|Buy at the strike price|Vote at meetings|Earn coupons
+Short selling profits when the price…|Falls|Rises|Is unchanged|Is suspended
+A limit order executes…|At your price or better|Immediately at any price|Only at market close|Only above market
+The bid-ask spread is the gap between…|Buying and selling quotes|High and low of the year|Price and book value|Coupon and yield
+1,000 at 10% compounded yearly for 2 years becomes…|1,210|1,200|1,100|1,221
+ROE is net income divided by…|Shareholders' equity|Total sales|Total debt|Share price
+ROA is net income divided by…|Total assets|Equity|Revenue|Liabilities
+Net profit 50 on revenue 400 is a margin of…|12.5%|8%|10%|15%
+Price 120, EPS 8. P/E is…|15|12|8|960
+Dividend 4, share price 80. Yield is…|5%|4%|20%|3.2%
+A share falls 50%. What rise recovers it?|100%|50%|75%|150%
+EBITDA excludes interest, taxes and…|Depreciation and amortisation|Salaries and rent|Sales and discounts|Dividends and buybacks
+Debt 300, equity 200. Debt-to-equity is…|1.5|0.67|0.6|2.5
+The quick ratio leaves out which current asset?|Inventory|Cash|Receivables|Marketable securities
+Accounts receivable are amounts…|Customers owe you|You owe suppliers|Owed to tax office|Paid in advance
+Accrual accounting records revenue when it is…|Earned|Received in cash|Budgeted|Audited
+A share buyback, all else equal, tends to…|Raise EPS|Raise share count|Lower EPS|Add debt-free cash
+In a 2-for-1 split, the company's market value in theory…|Is unchanged|Doubles|Halves|Falls 25%
+Beta measures sensitivity to…|Market movements|Inflation only|Company age|Dividend policy
+A beta of 1.5 suggests the stock moves, on average…|More than the market|Less than the market|Opposite to it|Not at all
+Which risk can diversification largely remove?|Company-specific risk|Market risk|Inflation risk|All risk
+Standard deviation of returns measures…|Volatility|Average return|Liquidity|Credit rating
+A yield curve plots yield against…|Time to maturity|Company size|Share price|Trading volume
+An inverted yield curve means short-term yields are…|Above long-term yields|Below long-term yields|Zero|Equal to inflation
+Present value of 110 due in 1 year at 10%?|100|99|121|90
+The time value of money says money today is worth…|More than the same later|Less than later|The same always|Nothing extra
+If a discount rate rises, present value…|Falls|Rises|Is unchanged|Turns negative
+A project with positive NPV is expected to…|Add value|Destroy value|Break even|Have no risk
+IRR is the discount rate at which NPV equals…|Zero|One|The cost of capital|The profit
+A perpetuity paying 50 a year at 5% is worth…|1,000|250|550|2,500
+Payback period for cost 900, inflow 300 a year?|3 years|2 years|4 years|9 years
+WACC is a weighted average of the costs of…|Debt and equity|Sales and labour|Assets and revenue|Tax and dividends
+Interest tax deductibility makes debt's after-tax cost…|Lower|Higher|Zero|Unchanged
+After-tax cost of 10% debt with 30% tax?|7%|3%|13%|10%
+CAPM: risk-free 4%, market 10%, beta 1.5. Expected return?|13%|15%|19%|10%
+The Sharpe ratio measures excess return per unit of…|Total volatility|Beta|Debt|Time
+Alpha refers to return…|Above the risk-adjusted benchmark|Equal to the index|From dividends only|Before fees only
+Free cash flow is roughly operating cash flow minus…|Capital expenditure|Dividends|Revenue|Depreciation
+Buying equipment appears in which cash flow section?|Investing|Operating|Financing|Equity
+Issuing new shares for cash is which cash flow?|Financing|Investing|Operating|Non-cash
+Depreciation is added back to cash flow because it is…|A non-cash expense|Extra revenue|A tax refund|A loan
+Goodwill typically arises from…|Acquiring above net asset value|Internal advertising|Issuing bonds|Paying dividends
+Assets 500, liabilities 320. Equity is…|180|820|320|500
+Enterprise value is market cap plus debt minus…|Cash|Equity|Revenue|Inventory
+Duration estimates a bond's sensitivity to…|Interest rate changes|Dividend changes|Exchange listing|Company sales
+Which bond is most rate-sensitive, other things equal?|30-year zero-coupon|2-year zero-coupon|30-year high-coupon|5-year high-coupon
+A zero-coupon bond normally sells at…|A discount to face value|A premium|Exactly par|Double par
+Gordon model: next dividend 5, required 10%, growth 5%. Value?|100|50|33|200
+Put-call parity applies directly to which options?|European|American|Barrier|Asian
+Moral hazard means insured parties may…|Take more risk|Pay no premium|Avoid all risk|Lose cover
+The efficient market hypothesis says prices…|Reflect available information|Never change|Always rise|Follow company age
+Returns of +20% then −20% give a net result of…|−4%|0%|+4%|−2%
+12% a year compounded monthly gives an effective rate near…|12.68%|12.00%|12.12%|14.40%
+Stock A returns 10% on 60% of funds, B 5% on 40%. Portfolio return?|8%|7.5%|7%|15%
+NPV of paying 100 now to get 121 in 2 years at 10%?|0|21|10|−10
+`;
+window.QUESTIONS = BANK.trim().split("\n").map((line, i) => {
+  const [q, ...o] = line.split("|");
+  return { id: 101 + i, r: 600 + i * 13, t: i < 40 ? 20 : i < 75 ? 30 : 45, q, o };
 });
 
-showStats();
-if (state.current) start();
-</script>
-</body>
-</html>
+
+const TERMS=[["Accrual", "cost incurred but not yet paid"], ["Prepayment", "cost paid before it is used"], ["Amortisation", "spreading an intangible asset's cost over time"], ["Impairment", "write-down when an asset's value can't be recovered"], ["Provision", "liability of uncertain timing or amount"], ["Retained earnings", "profits kept in the business"], ["Contingent liability", "possible obligation depending on a future event"], ["Deferred revenue", "money received before the service is delivered"], ["Operating leverage", "profit sensitivity due to fixed costs"], ["Solvency", "ability to meet long-term obligations"], ["Materiality", "whether an omission could sway users' decisions"], ["Going concern", "assumption the business will keep operating"], ["Repo", "sale of securities with an agreement to buy them back"], ["Reverse repo", "purchase of securities with an agreement to sell them back"], ["Call money", "overnight unsecured lending between banks"], ["Commercial paper", "short-term unsecured note issued by companies"], ["Treasury bill", "short-term government debt sold at a discount"], ["Certificate of deposit", "negotiable short-term deposit issued by a bank"], ["Cash reserve ratio", "share of deposits banks keep with the central bank"], ["Statutory liquidity ratio", "share of deposits banks hold in approved liquid assets"], ["Open market operations", "central bank buying or selling government securities"], ["Liquidity coverage ratio", "liquid assets set against short-term stressed outflows"], ["Net stable funding ratio", "stable funding set against what assets require"], ["Net interest margin", "interest earned less paid, relative to earning assets"], ["Non-performing asset", "loan that has stopped generating income as due"], ["Capital adequacy ratio", "bank capital relative to risk-weighted assets"], ["Value at Risk", "loss threshold at a chosen confidence and horizon"], ["Expected shortfall", "average loss in the tail beyond a threshold"], ["Stress test", "assessment under severe but plausible scenarios"], ["Credit risk", "chance a borrower fails to pay"], ["Market risk", "loss from moves in market prices"], ["Operational risk", "loss from failed processes, people or systems"], ["Liquidity risk", "being unable to raise cash when needed"], ["Settlement risk", "one side delivers but the other does not"], ["Basis risk", "a hedge and exposure not moving together"], ["Reinvestment risk", "cash flows reinvested at lower rates"], ["Concentration risk", "too much exposure to one name or sector"], ["Counterparty risk", "the other party to a contract defaulting"], ["Forward", "private agreement to trade later at a set price"], ["Futures", "standardised, exchange-traded agreement to trade later"], ["Swap", "exchange of one stream of cash flows for another"], ["Credit default swap", "contract paying out if a borrower defaults"], ["Margin call", "demand for more collateral"], ["Mark to market", "valuing a position at current prices"], ["Arbitrage", "profiting from price differences without net risk"], ["Delta", "option price sensitivity to the underlying price"], ["Gamma", "rate of change of delta"], ["Vega", "option sensitivity to volatility"], ["Theta", "option sensitivity to passing time"], ["Rho", "option sensitivity to interest rates"], ["Convexity", "curvature in the bond price and yield relationship"], ["Yield to maturity", "return if a bond is held to the end as promised"], ["Credit spread", "extra yield over a risk-free bond"], ["Callable bond", "bond the issuer may redeem early"], ["Puttable bond", "bond the holder may sell back early"], ["Convertible bond", "bond that can be exchanged for shares"], ["Rights issue", "new shares offered first to existing holders"], ["Underwriter", "firm that takes on unsold securities in an issue"], ["Primary market", "where new securities are first sold"], ["Secondary market", "where investors trade existing securities"], ["Market maker", "dealer quoting both buy and sell prices"], ["Stop-loss order", "order triggered when a price moves against you"], ["Custodian", "institution that safekeeps client securities"], ["Clearing house", "body that stands between buyers and sellers"], ["Opportunity cost", "value of the best alternative given up"], ["Sunk cost", "past spend that cannot be recovered"], ["Stagflation", "high inflation with weak growth"], ["Deflation", "a general fall in prices"], ["Fiscal policy", "government use of tax and spending"], ["Monetary policy", "central bank management of money and rates"], ["Fiscal deficit", "government spending beyond non-borrowed receipts"], ["Current account", "record of trade, income and transfers with abroad"]];
+TERMS.forEach(([term,def],i)=>{const near=k=>[1,2,3].map(j=>TERMS[(i+j*k)%TERMS.length]);
+QUESTIONS.push({id:1000+i,r:1100+i*5,t:20,q:`Which term means: ${def}?`,o:[term,...near(1).map(x=>x[0])]},
+{id:2000+i,r:1150+i*5,t:25,q:`${term} is best described as…`,o:[def,...near(5).map(x=>x[1])]})});
+const KEY="puzzle-state-v1", view=document.getElementById("view"), who=document.getElementById("who");
+let S={rating:1200,played:0,seen:[],current:null,best:0}, loop;
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const el=(t,text,p={})=>Object.assign(document.createElement(t),{textContent:text},p);
+const btn=(t,f,c="")=>el("button",t,{onclick:f,className:c});
+const note=t=>el("p",t,{className:"dim"});
+const show=(...n)=>{clearInterval(loop);view.replaceChildren(...n);who.textContent=`Rating ${S.rating}, best fast fingers ${S.best}`};
+function rng(a){return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
+function shuffle(a,r=Math.random){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function countdown(clock,end,done){clearInterval(loop);const tick=()=>{const s=Math.max(0,Math.ceil((end-Date.now())/1000));clock.textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;if(!s){clearInterval(loop);done()}};loop=setInterval(tick,200);tick()}
+const options=(q,pick)=>shuffle(q.o).map(o=>btn(o,e=>pick(o,e.target)));
+
+function home(){
+  show(el("h2","Puzzles"),btn("Normal: one timed question, rated",normal),
+    btn("Fast fingers: concepts only, 3 minutes",()=>rush()),
+    btn("Rush war: play a friend live",()=>war()));
+}
+function normal(){
+  let q=S.current&&QUESTIONS.find(x=>x.id===S.current.id);
+  if(!q){
+    let pool=QUESTIONS.filter(x=>!S.seen.includes(x.id));if(!pool.length){S.seen=[];pool=QUESTIONS}
+    q=pool.map(x=>[Math.abs(x.r-S.rating)+Math.random()*150,x]).sort((a,b)=>a[0]-b[0])[0][1];
+    S.current={id:q.id,end:Date.now()+q.t*1000};save();
+  }
+  const end=S.current.end||S.current.deadline, clock=el("div","",{id:"clock"});
+  const finish=(choice,b)=>{
+    if(!S.current)return;clearInterval(loop);
+    const left=Math.max(0,end-Date.now())/1000, ok=choice===q.o[0]&&left>0;
+    const e=1/(1+10**((q.r-S.rating)/400)), k=Math.max(24,64-2*S.played);
+    const d=ok?Math.max(1,Math.round(k*(1-e)*(.6+.8*Math.min(1,left/q.t)))):-Math.max(1,Math.round(k*e));
+    S.rating=Math.max(100,S.rating+d);S.played++;S.seen.push(q.id);S.current=null;save();
+    for(const x of view.querySelectorAll("button")){if(x.textContent===q.o[0])x.className="right";x.disabled=true}
+    if(b&&!ok)b.className="wrong";
+    who.textContent=`Rating ${S.rating} (${d>0?"+":""}${d}), best fast fingers ${S.best}`;
+    view.append(el("p",ok?"Correct.":left?"Not quite.":"Time’s up."),btn("Next question",normal,"main"),btn("Back",home));
+  };
+  show(clock,el("p",q.q),...options(q,finish));
+  countdown(clock,end,()=>finish(null));
+}
+function rush(){
+  const concept=QUESTIONS.filter(q=>!/\d/.test(q.q+q.o.join("")));
+  const list=shuffle(concept,Math.random), end=Date.now()+180000;
+  let n=0,score=0,miss=0;
+  const clock=el("div","",{id:"clock"}), status=note(""), body=el("div","");
+  show(clock,status,body,btn("Quit",home));
+  const over=()=>{
+    clearInterval(loop);
+    S.best=Math.max(S.best,score);save();show(el("h2",`Run over: ${score} solved`),btn("Play again",()=>rush(),"main"),btn("Back",home));
+  };
+  const next=()=>{
+    status.textContent=`Solved ${score}, misses ${miss}/3`;
+    const q=list[n];if(!q||miss>=3)return over();
+    body.replaceChildren(el("p",q.q),...options(q,o=>{o===q.o[0]?score++:miss++;n++;next()}));
+  };
+  countdown(clock,end,over);next();
+}
+let peer;
+function war(hostId){
+  if(peer)peer.destroy();
+  const name=el("input","",{placeholder:"Your name",maxLength:20,ariaLabel:"Your name"});
+  show(el("h2",hostId?"Join the war":"New rush war"),name,btn(hostId?"Join":"Get game link",()=>connect(name.value.trim()||"Player",hostId),"main"),btn("Back",home));
+}
+function connect(myName,hostId){
+  if(!window.Peer)return show(note("Live play couldn’t load. Check your connection."),btn("Back",home));
+  let c, them="Friend", mine, theirs, deck=[];
+  const box=el("div","");
+  const fail=t=>show(note(t),btn("Back",()=>{peer.destroy();home()}));
+  show(note("Connecting…"),btn("Cancel",()=>{peer.destroy();home()}));
+  peer=new Peer();
+  peer.on("error",()=>fail("Couldn’t connect. Ask for a new link, and use the site on its own web address."));
+  const wire=()=>{
+    c.on("close",()=>fail(`${them} left the game.`));
+    c.on("data",m=>{
+      if(m.t==="hi"&&!hostId){them=String(m.name).slice(0,20);lobby()}
+      else if(m.t==="hi"){them=String(m.name).slice(0,20);lobby()}
+      else if(m.t==="go")run(m.ids);
+      else if(m.t==="p"){theirs=m;mine.done&&theirs.done?result():status()}
+    });
+  };
+  const lobby=()=>show(el("h2",`${myName} vs ${them}`),hostId?note(`Waiting for ${them} to press Start.`):btn("Start",start,"main"));
+  const start=()=>{
+    if(deck.length<60)deck=shuffle(QUESTIONS.filter(q=>!/\d/.test(q.q+q.o.join("")))).map(q=>q.id);
+    const ids=deck.splice(0,60);c.send({t:"go",ids});run(ids);
+  };
+  const line=el("p","",{className:"dim"});
+  const status=()=>line.textContent=`${myName} ${mine.score} (${mine.miss}/3 misses), ${them} ${theirs.score}`;
+  const result=()=>{clearInterval(loop);
+    show(el("h2",mine.score===theirs.score?"It’s a draw.":`${mine.score>theirs.score?myName:them} won!`),
+      note(`${myName} ${mine.score}, ${them} ${theirs.score}`),
+      hostId?note(`${them} can start a new round.`):btn("New round",start,"main"),btn("Leave",()=>{peer.destroy();home()}))};
+  const run=ids=>{
+    mine={t:"p",score:0,miss:0,done:false};theirs={score:0,done:false};
+    const list=ids.map(i=>QUESTIONS.find(q=>q.id===i)), clock=el("div","",{id:"clock"});
+    let n=0;
+    const finish=()=>{if(mine.done)return;mine.done=true;c.send(mine);
+      if(theirs.done)return result();
+      box.replaceChildren(el("h2",`Done. Waiting for ${them}.`))};
+    const next=()=>{status();const q=list[n];if(!q||mine.miss>=3)return finish();
+      box.replaceChildren(el("p",q.q),...options(q,o=>{o===q.o[0]?mine.score++:mine.miss++;n++;c.send(mine);next()}))};
+    show(clock,line,box);countdown(clock,Date.now()+180000,finish);next();
+  };
+  peer.on("open",id=>{
+    if(hostId){c=peer.connect(hostId,{reliable:true});wire();c.on("open",()=>c.send({t:"hi",name:myName}));return}
+    const link=el("input",`` ,{value:`${location.origin}${location.pathname}#w-${id}`,readOnly:true,ariaLabel:"Game link"});
+    show(el("h2","Send this link to your friend"),link,btn("Copy link",()=>{link.select();navigator.clipboard?.writeText(link.value).catch(()=>{})},"main"),note("Keep this page open."));
+    peer.on("connection",x=>{if(c&&c.open)return x.close();c=x;wire();c.on("open",()=>c.send({t:"hi",name:myName}))});
+  });
+}
+const join=()=>{if(location.hash.startsWith("#w-"))war(location.hash.slice(3))};
+home();join();addEventListener("hashchange",join);
+</script></body></html>
